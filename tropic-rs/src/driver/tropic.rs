@@ -383,7 +383,7 @@ where
         let whole_r_config = config_io::read_whole_i_or_r_config(
             &mut self.transport,
             session,
-            common::config::ConfigType::Irreverasable,
+            common::config::ConfigType::Irreversable,
         )
         .await?;
         Ok(whole_r_config)

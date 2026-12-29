@@ -151,6 +151,9 @@ pub enum Status {
     /// The Pairing key has been invalidated.
     PairingKeyInvalid = 0x16,
 
+    /// A hardware error occurred during a write operation.
+    HardwareFail = 0x17,
+
     /* General */
     /// L3 command was received correctly.
     Ok = 0xC3,
@@ -179,6 +182,7 @@ impl TryFrom<u8> for Status {
             0x14 => Ok(Self::CounterInvalid),
             0x15 => Ok(Self::PairingKeyEmpty),
             0x16 => Ok(Self::PairingKeyInvalid),
+            0x17 => Ok(Self::HardwareFail),
 
             0xC3 => Ok(Self::Ok),
             0x3C => Ok(Self::Fail),
@@ -232,7 +236,7 @@ pub(crate) fn decode_response<const N: usize>(
         Status::PairingKeyEmpty | Status::PairingKeyInvalid => {
             return Err(Error::PairingKey(status));
         }
-        Status::Fail | Status::InvalidCmd | Status::Unauthorized => {
+        Status::Fail | Status::InvalidCmd | Status::Unauthorized | Status::HardwareFail => {
             return Err(Error::RespErr(status));
         }
         Status::Ok => {}

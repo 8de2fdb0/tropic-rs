@@ -49,5 +49,7 @@
                 "probe-rs.probe-rs-debugger"
             ]
         }
-    }
+    },
+    // fix permissions for vscode user
+    "postCreateCommand": "sudo chown -R vscode:vscode /usr/local/cargo /usr/local/rustup"
 }

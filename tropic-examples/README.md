@@ -15,7 +15,7 @@
 
 ## Dependencies
 
-To use the USB devices copy the udev rules under `./udev` `/etc/udev/rules.d/`.
+To use the USB devices copy the udev rules under `./udev` `/etc/udev/rules.d/` on the host system, not inside the container.
 
 - `69-probe-rs.rules` probe-rs rules for [Raspberry Pi Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html) debugger/programmer.
 - `99-picotool.rules` rules for [picotool](https://github.com/raspberrypi/picotool) programmer.

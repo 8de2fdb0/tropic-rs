@@ -39,6 +39,7 @@ jobs:
           set -euo pipefail
           # Read manual list into array (skip empty lines)
           IFS=$'\n' read -rd '' -a crates <<<"$(printf "%s\n" "$CRATES" | sed '/^\s*$/d')" || true
+          rustc --version --verbose
           echo "Crates to lint: ${crates[*]}"
           for dir in "${crates[@]}"; do
             dir_trimmed=$(echo "$dir" | xargs)

@@ -226,5 +226,5 @@ impl core::iter::Iterator for ConfigIter {
 #[derive(Debug, PartialEq)]
 pub(crate) enum ConfigType {
     Reversable,
-    Irreverasable,
+    Irreversable,
 }

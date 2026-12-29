@@ -119,7 +119,11 @@ jobs:
             bash -c "
               # Change directory to the crate's subfolder
               cd ${{ env.CRATE_PATH }}
-                            
+              
+              # print compiler info
+              rustup show
+              rustc --version --verbose
+
               # Run unit tests (tests in src/)
               echo '--- Running unit tests ---'
               RUSTC_WRAPPER=sccache cargo test --lib --all-features
@@ -154,7 +158,11 @@ jobs:
             bash -c "
               # Change directory to the crate's subfolder
               cd ${{ env.CRATE_PATH }}
-              
+
+              # print compiler info
+              rustup show
+              rustc --version --verbose
+
               # Run integration tests (tests in the 'tests' directory)
               echo '--- Running integration tests ---'
               RUSTC_WRAPPER=sccache cargo test --all-features --test '*'
