@@ -226,12 +226,6 @@ impl<const N: usize> TryFrom<l1::Response<N>> for Response<N> {
     }
 }
 
-pub(crate) fn receive<T: crate::transport::TropicTransport, const N: usize>(
-    transport: &mut T,
-) -> Result<Response<N>, Error> {
-    transport.read()?.try_into()
-}
-
 mod sealed {
     pub trait Sealed {}
 }
@@ -245,9 +239,7 @@ where
         transport: &mut T,
         req: &[u8],
     ) -> Result<Self, Error> {
-        let resp: Response<N> = transport.request(req)?.try_into()?;
-        let item = Self::try_from(resp).map_err(Into::into)?;
-        Ok(item)
+        crate::blocking::l2::request(transport, req)
     }
 }
 
@@ -509,7 +501,7 @@ pub mod enc_session {
     // Divided by typical chunk length: (2 + 4096 + 16) / 128 => 32,
     // with a few added loops it is set to 42
     //
-    const MAX_LOOPS: usize = 42;
+    pub(crate) const MAX_LOOPS: usize = 42;
 
     fn process_chunk(chunk: &[u8], buf: &mut [u8; CHUNK_MAX_DATA_SIZE + 4]) -> Result<(), Error> {
         let chunk_len = chunk.len();
@@ -608,46 +600,6 @@ pub mod enc_session {
                 len: resp.len,
                 data: resp.data,
                 crc: resp.crc,
-            }
-        }
-    }
-
-    pub(crate) fn receive<T: crate::transport::TropicTransport, const N: usize>(
-        transport: &mut T,
-
-        buff: &mut [u8; N],
-    ) -> Result<(), Error> {
-        let mut offset: usize = 0;
-        let mut seek: usize = 0;
-
-        let mut loops: usize = 0;
-        loop {
-            loops += 1;
-            if loops > MAX_LOOPS {
-                return Err(Error::RespMaxLoops);
-            }
-
-            let resp: EncryptedCmdResp = super::receive(transport)?.into();
-
-            if buff.len() < offset + resp.len as usize {
-                // make sure buff is large enough
-                return Err(Error::EncCmdRespSize(
-                    buff.len(),
-                    offset + resp.len as usize,
-                ));
-            }
-            match resp.status {
-                Status::ResultCont => {
-                    seek += resp.len as usize;
-                    buff[offset..seek].copy_from_slice(&resp.data[..resp.len as usize]);
-                    offset += resp.len as usize;
-                }
-                Status::ResultOk => {
-                    seek += resp.len as usize;
-                    buff[offset..seek].copy_from_slice(&resp.data[..resp.len as usize]);
-                    return Ok(());
-                }
-                _ => return Err(Error::RespErr(resp.status)),
             }
         }
     }

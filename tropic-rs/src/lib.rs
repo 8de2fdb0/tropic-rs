@@ -1,5 +1,8 @@
 #![no_std]
 
+#[cfg(feature = "async")]
+pub mod asynch;
+mod blocking;
 mod crc16;
 mod error;
 

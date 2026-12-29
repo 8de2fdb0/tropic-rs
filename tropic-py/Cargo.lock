@@ -850,6 +850,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "maybe-async"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "746873a384ad60adc5db74471dfaba74bd278afbdcfd81db93fafcdfc8b5ca0c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "memchr"
 version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1787,6 +1798,7 @@ dependencies = [
  "embedded-hal",
  "hkdf",
  "hmac",
+ "maybe-async",
  "paste",
  "rand_core 0.9.5",
  "rand_core_compat",

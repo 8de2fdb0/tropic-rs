@@ -11,10 +11,7 @@
 
 use core::fmt::Debug;
 
-use embedded_hal::{
-    digital::{Error as _, OutputPin},
-    spi::{Error as _, Operation},
-};
+use embedded_hal::digital::{Error as _, OutputPin};
 
 pub use embedded_hal::delay::DelayNs;
 
@@ -22,7 +19,7 @@ pub mod spi {
     pub use embedded_hal::spi::{Error, ErrorKind, ErrorType, Operation, SpiBus, SpiDevice};
 }
 
-use crate::l1::{self, Response, SpiTransaction};
+pub use crate::blocking::transport::TropicTransport;
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -63,27 +60,9 @@ impl From<core::array::TryFromSliceError> for Error {
     }
 }
 
-/// Moves raw L2 frames between the host and the chip.
-pub trait TropicTransport {
-    /// Sends `buf` and replaces its content with the bytes received at the same time.
-    fn transfer_in_place(&mut self, buf: &mut [u8]) -> Result<(), Error>;
-
-    /// Sends a request frame.
-    fn write(&mut self, req: &[u8]) -> Result<(), Error>;
-
-    /// Polls the chip until it returns a response frame, or fails with [`Error::ChipBusy`].
-    fn read<const N: usize>(&mut self) -> Result<Response<N>, Error>;
-
-    /// Sends a request frame and reads the response to it.
-    fn request<const N: usize>(&mut self, req: &[u8]) -> Result<Response<N>, Error> {
-        self.write(req)?;
-        self.read()
-    }
-}
-
 pub struct SpiDeviceTransport<T, D> {
     pub device: T,
-    delay: D,
+    pub(crate) delay: D,
 }
 
 impl<T, D> SpiDeviceTransport<T, D> {
@@ -92,89 +71,13 @@ impl<T, D> SpiDeviceTransport<T, D> {
     }
 }
 
-impl<T, D> TropicTransport for SpiDeviceTransport<T, D>
-where
-    T: spi::SpiDevice,
-    D: DelayNs,
-{
-    fn transfer_in_place(&mut self, buf: &mut [u8]) -> Result<(), Error> {
-        self.device
-            .transfer_in_place(buf)
-            .map_err(|e| Error::Spi(e.kind()))?;
-        Ok(())
-    }
-
-    fn write(&mut self, req: &[u8]) -> Result<(), Error> {
-        self.device.write(req).map_err(|e| Error::Spi(e.kind()))?;
-        Ok(())
-    }
-
-    fn read<const N: usize>(&mut self) -> Result<Response<N>, Error> {
-        l1::receive(self)
-    }
-}
-
-impl<T, D> SpiTransaction for SpiDeviceTransport<T, D>
-where
-    T: spi::SpiDevice,
-    D: DelayNs,
-{
-    fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Error> {
-        self.device
-            .transaction(operations)
-            .map_err(|e| Error::Spi(e.kind()))
-    }
-
-    fn delay_ms(&mut self, ms: u32) {
-        self.delay.delay_ms(ms);
-    }
-}
-
-// #[cfg(feature = "async")]
-// pub struct AsyncSpiDeviceTransport<T, D> {
-//     pub device: T,
-//     delay: D,
-// }
-
-// #[cfg(feature = "async")]
-// impl<T, D> AsyncSpiDeviceTransport<T, D> {
-//     pub fn new(device: T, delay: D) -> Self {
-//         Self { device, delay }
-//     }
-// }
-
-// #[cfg(feature = "async")]
-// impl<T, D> TropicTransport for AsyncSpiDeviceTransport<T, D>
-// where
-//     T: embedded_hal_async::spi::SpiDevice,
-//     D: embedded_hal_async::delay::DelayNs,
-// {
-//     fn transfer_in_place(&mut self, buf: &mut [u8]) -> Result<(), Error> {
-//         futures::executor::block_on(self.device.transfer_in_place(buf))
-//             .map_err(|e| Error::Spi(e.kind()))?;
-//         Ok(())
-//     }
-
-//     fn write(&mut self, req: &[u8]) -> Result<(), Error> {
-//         futures::executor::block_on(self.device.write(req)).map_err(|e| Error::Spi(e.kind()))?;
-//         Ok(())
-//     }
-
-//     fn read<const N: usize>(&mut self) -> Result<Response<N>, Error> {
-//         futures::executor::block_on(l1::async_transport::receive(
-//             &mut self.device,
-//             &mut self.delay,
-//         ))
-//     }
-// }
-
 /// [`TropicTransport`] backed by an [`embedded_hal::spi::SpiBus`] and a separate CS pin.
 ///
 /// The bus must not be shared with other devices, use [`SpiDeviceTransport`] for that.
 pub struct SpiBusTransport<T, D, CS> {
-    bus: T,
-    delay: D,
-    cs: CS,
+    pub(crate) bus: T,
+    pub(crate) delay: D,
+    pub(crate) cs: CS,
 }
 
 impl<T, D, CS> SpiBusTransport<T, D, CS> {
@@ -183,58 +86,29 @@ impl<T, D, CS> SpiBusTransport<T, D, CS> {
     }
 }
 
-impl<T, D, CS> TropicTransport for SpiBusTransport<T, D, CS>
-where
-    T: spi::SpiBus,
-    D: DelayNs,
-    CS: OutputPin,
-{
-    fn transfer_in_place(&mut self, buf: &mut [u8]) -> Result<(), Error> {
-        self.transaction(&mut [Operation::TransferInPlace(buf)])
+/// Keeps CS asserted until it is released or dropped.
+pub(crate) struct CsGuard<'a, CS: OutputPin> {
+    cs: &'a mut CS,
+    selected: bool,
+}
+
+impl<'a, CS: OutputPin> CsGuard<'a, CS> {
+    pub(crate) fn select(cs: &'a mut CS) -> Result<Self, Error> {
+        cs.set_low().map_err(|e| Error::Pin(e.kind()))?;
+        Ok(Self { cs, selected: true })
     }
 
-    fn write(&mut self, req: &[u8]) -> Result<(), Error> {
-        self.transaction(&mut [Operation::Write(req)])
-    }
-
-    fn read<const N: usize>(&mut self) -> Result<Response<N>, Error> {
-        l1::receive(self)
+    pub(crate) fn release(&mut self) -> Result<(), Error> {
+        self.selected = false;
+        self.cs.set_high().map_err(|e| Error::Pin(e.kind()))
     }
 }
 
-impl<T, D, CS> SpiTransaction for SpiBusTransport<T, D, CS>
-where
-    T: spi::SpiBus,
-    D: DelayNs,
-    CS: OutputPin,
-{
-    fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Error> {
-        self.cs.set_low().map_err(|e| Error::Pin(e.kind()))?;
-
-        let op_res = operations.iter_mut().try_for_each(|op| match op {
-            Operation::Read(buf) => self.bus.read(buf),
-            Operation::Write(buf) => self.bus.write(buf),
-            Operation::Transfer(read, write) => self.bus.transfer(read, write),
-            Operation::TransferInPlace(buf) => self.bus.transfer_in_place(buf),
-            Operation::DelayNs(ns) => {
-                // the bus may still be busy, the delay has to start after the last transfer
-                self.bus.flush()?;
-                self.delay.delay_ns(*ns);
-                Ok(())
-            }
-        });
-
-        // Always flush and release CS, a failed operation must not leave the chip selected.
-        let flush_res = self.bus.flush();
-        let cs_res = self.cs.set_high();
-
-        op_res.map_err(|e| Error::Spi(e.kind()))?;
-        flush_res.map_err(|e| Error::Spi(e.kind()))?;
-        cs_res.map_err(|e| Error::Pin(e.kind()))
-    }
-
-    fn delay_ms(&mut self, ms: u32) {
-        self.delay.delay_ms(ms);
+impl<CS: OutputPin> Drop for CsGuard<'_, CS> {
+    fn drop(&mut self) {
+        if self.selected {
+            let _ = self.cs.set_high();
+        }
     }
 }
 
@@ -247,6 +121,7 @@ mod tests {
     use embedded_hal::{digital, spi::ErrorKind};
 
     use super::*;
+    use crate::l1::{self, Response};
 
     #[derive(Debug, Clone, PartialEq)]
     enum Event {
@@ -498,5 +373,133 @@ mod tests {
         // the bus error is the root cause and takes precedence
         let mut s = setup(&[], Some(0), true);
         assert_eq!(s.transport.write(&[1]), Err(Error::Spi(ErrorKind::Overrun)));
+    }
+
+    #[cfg(feature = "async")]
+    mod asynch {
+        use core::{
+            future::Future,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
+        use embedded_hal_async::{delay, spi as spi_async};
+
+        use super::*;
+        use crate::asynch::TropicTransport as AsyncTransport;
+
+        /// Bus which is pending once before every transfer.
+        impl spi_async::SpiBus for FakeBus {
+            async fn read(&mut self, buf: &mut [u8]) -> Result<(), ErrorKind> {
+                pending_once().await;
+                spi::SpiBus::read(self, buf)
+            }
+
+            async fn write(&mut self, buf: &[u8]) -> Result<(), ErrorKind> {
+                pending_once().await;
+                spi::SpiBus::write(self, buf)
+            }
+
+            async fn transfer(&mut self, read: &mut [u8], write: &[u8]) -> Result<(), ErrorKind> {
+                pending_once().await;
+                spi::SpiBus::transfer(self, read, write)
+            }
+
+            async fn transfer_in_place(&mut self, buf: &mut [u8]) -> Result<(), ErrorKind> {
+                pending_once().await;
+                spi::SpiBus::transfer_in_place(self, buf)
+            }
+
+            async fn flush(&mut self) -> Result<(), ErrorKind> {
+                spi::SpiBus::flush(self)
+            }
+        }
+
+        impl delay::DelayNs for FakeDelay {
+            async fn delay_ns(&mut self, ns: u32) {
+                pending_once().await;
+                DelayNs::delay_ns(self, ns);
+            }
+
+            async fn delay_ms(&mut self, ms: u32) {
+                pending_once().await;
+                DelayNs::delay_ms(self, ms);
+            }
+        }
+
+        async fn pending_once() {
+            let mut done = false;
+            core::future::poll_fn(|_| {
+                if core::mem::replace(&mut done, true) {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await
+        }
+
+        /// Polls until ready and returns how often the future was pending.
+        fn block_on<F: Future>(fut: F) -> (F::Output, usize) {
+            let mut fut = pin!(fut);
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut pending = 0;
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(out) => return (out, pending),
+                    Poll::Pending => pending += 1,
+                }
+            }
+        }
+
+        #[test]
+        fn read_is_same_as_blocking() {
+            let rx = [
+                [0x01, 0xff, 0xff, 0xff, 0xff],
+                [0x01, 0x01, 0x00, 0x11, 0x22],
+            ]
+            .concat();
+
+            let mut exp = setup(&rx, None, false);
+            let exp_resp: Response<0> =
+                TropicTransport::read(&mut exp.transport).expect("read failed");
+
+            let mut act = setup(&rx, None, false);
+            let (resp, pending) = block_on(AsyncTransport::read::<0>(&mut act.transport));
+            let resp = resp.expect("async read failed");
+
+            assert_eq!((resp.status, resp.crc), (exp_resp.status, exp_resp.crc));
+            assert_eq!(*act.log.borrow(), *exp.log.borrow());
+            assert_eq!(*act.tx.borrow(), *exp.tx.borrow());
+            // 2 attempts with 4 transfers and a zero delay each, 1 retry delay
+            assert_eq!(pending, 11);
+        }
+
+        #[test]
+        fn error_releases_cs() {
+            let mut s = setup(&[0x01], Some(1), false);
+            assert_eq!(
+                block_on(AsyncTransport::read::<2>(&mut s.transport))
+                    .0
+                    .err(),
+                Some(Error::Spi(ErrorKind::Overrun))
+            );
+            assert_eq!(
+                *s.log.borrow(),
+                [CsLow, Transfer(1), Transfer(1), Flush, CsHigh]
+            );
+        }
+
+        #[test]
+        fn cancel_releases_cs() {
+            let mut s = setup(&[0x01, 0x01], None, false);
+            {
+                let mut fut = pin!(AsyncTransport::read::<2>(&mut s.transport));
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(fut.as_mut().poll(&mut cx).is_pending());
+                assert!(fut.as_mut().poll(&mut cx).is_pending());
+            }
+            assert_eq!(*s.log.borrow(), [CsLow, Transfer(1), CsHigh]);
+        }
     }
 }

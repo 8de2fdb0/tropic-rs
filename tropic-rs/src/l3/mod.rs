@@ -5,7 +5,11 @@ pub mod session;
 
 pub use session::{EncSession, Session};
 
-use crate::{common, l1, l2};
+use crate::{common, l2};
+
+#[cfg(test)]
+pub(crate) use crate::blocking::l3::receive;
+pub use crate::blocking::l3::send;
 
 // Size of l3 TAG field
 pub(crate) const TAG_LEN: usize = 16;
@@ -195,17 +199,11 @@ pub(crate) struct Response<const N: usize> {
     pub(crate) data: [u8; N],
 }
 
-pub(crate) fn receive<T: crate::transport::TropicTransport, const N: usize>(
-    transport: &mut T,
+/// Decrypts a received L3 frame and checks its status.
+pub(crate) fn decode_response<const N: usize>(
+    buf: &[u8; FRAME_MAX_LEN],
     session: &mut impl Session,
 ) -> Result<Response<N>, Error> {
-    if N > FRAME_MAX_LEN {
-        return Err(Error::MaxFrameSize);
-    }
-
-    let mut buf = [0_u8; FRAME_MAX_LEN];
-    l2::enc_session::receive(transport, &mut buf)?;
-
     // len = 1 byte status + data
     let len = u16::from_le_bytes(buf[..RES_SIZE_LEN].try_into().unwrap());
 
@@ -285,40 +283,6 @@ impl<const N: usize> Request<N> {
     }
 }
 
-pub fn send<T: crate::transport::TropicTransport, const N: usize, P: PlaintextCmd<N>>(
-    transport: &mut T,
-    plaintext_cmd: P,
-    session: &mut impl Session,
-) -> Result<(), Error> {
-    let enc_cmd = Request::<N>::create(plaintext_cmd, session)?;
-    let enc_cmd_chunks = l2::enc_session::EncryptedCmdReq::create(&enc_cmd)?;
-
-    for i in 0..enc_cmd_chunks.count {
-        let is_last_chunk = i == enc_cmd_chunks.count - 1;
-
-        let req = if is_last_chunk {
-            &enc_cmd_chunks.chunks[i][..enc_cmd_chunks.last_len]
-        } else {
-            &enc_cmd_chunks.chunks[i]
-        };
-
-        // verify l2 resp status
-        let resp: l2::Response<{ l1::LEN_MAX }> = transport
-            .request(req)
-            .map_err(|err| Error::L2(l2::Error::Transport(err)))?
-            .try_into()?;
-
-        if is_last_chunk {
-            if resp.status != l2::Status::RequestOk {
-                return Err(Error::L2(l2::Error::RespErr(resp.status)));
-            }
-        } else if resp.status != l2::Status::RequestCont {
-            return Err(Error::L2(l2::Error::RespErr(resp.status)));
-        }
-    }
-    Ok(())
-}
-
 mod sealed {
     pub trait Sealed {}
 }
@@ -328,12 +292,13 @@ where
     Self: TryFrom<Response<N>>,
     <Self as TryFrom<Response<N>>>::Error: Into<Error>,
 {
+    #[cfg(test)]
     fn receive_l3<T: crate::transport::TropicTransport>(
         transport: &mut T,
 
         session: &mut impl Session,
     ) -> Result<Self, Error> {
-        receive(transport, session)?.try_into().map_err(Into::into)
+        crate::blocking::l3::receive_as(transport, session)
     }
 }
 
@@ -2906,7 +2871,7 @@ pub mod tests {
         eh1::spi::{Mock as SpiMock, Transaction as SpiMockTransaction},
     };
 
-    use crate::crc16;
+    use crate::{crc16, l1};
 
     use super::*;
 

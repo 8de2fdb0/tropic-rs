@@ -8,6 +8,8 @@ build = "build.rs"
 tropic-cert-decoder = { path = "../tropic-cert-decoder", default-features = false }
 
 embedded-hal = "1"
+embedded-hal-async = { version = "1", optional = true }
+maybe-async = "0.2"
 
 # bridge traits between rand_core_0_6 -> rand_core_0_9 
 rand_core = { version = "0.9", default-features = false }
@@ -41,6 +43,7 @@ tropic-cert-decoder = { path = "../tropic-cert-decoder", default-features = fals
 
 embedded-hal-mock = { version = "0.11", default-features = false, features = [
     'eh1',
+    'embedded-hal-async',
 ] }
 rand = "0.9"
 log = "0.4"
@@ -63,6 +66,7 @@ vergen-git2 = { version = "9.1", features = ["build", "cargo", "rustc", "si"] }
 
 [features]
 default = []
+async = ["dep:embedded-hal-async"]
 display = []
 defmt = ["dep:defmt"]
 abab = []
