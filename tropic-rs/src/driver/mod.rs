@@ -12,5 +12,6 @@ pub(crate) mod config;
 pub(crate) mod l1;
 pub(crate) mod l2;
 pub(crate) mod l3;
+pub(crate) mod session;
 pub(crate) mod transport;
 pub(crate) mod tropic;

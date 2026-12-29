@@ -2,7 +2,7 @@ use core::fmt::Debug;
 
 use crate::{l2, l3};
 
-pub use crate::blocking::tropic::Tropic01;
+pub use crate::blocking::{session::Tropic01Session, tropic::Tropic01};
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -10,6 +10,17 @@ pub enum Error {
     L2(crate::l2::Error),
     L3(crate::l3::Error),
     Tropic01(crate::error::Error),
+}
+
+impl Error {
+    /// Returns true if host and chip may disagree about the session state after this error.
+    pub(crate) fn breaks_session(&self) -> bool {
+        match self {
+            Self::Transport(_) | Self::L2(_) | Self::Tropic01(_) => true,
+            // everything else is a rejected argument or was reported in a decrypted response
+            Self::L3(err) => matches!(err, l3::Error::L2(_) | l3::Error::Session(_)),
+        }
+    }
 }
 
 #[cfg(feature = "display")]

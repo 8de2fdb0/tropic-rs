@@ -6,9 +6,10 @@
 //!
 //! # Cancellation
 //!
-//! Do not drop the future of a command that uses a session before it is done, for example in a
-//! `select` or a timeout. The chip and the [`EncSession`](crate::l3::EncSession) count every
-//! message, after a cancelled command they may disagree and a new session has to be created.
+//! Avoid dropping the future of a session command before it is done, for example in a `select` or
+//! a timeout. The chip and the host count every message and may disagree afterwards. A
+//! [`Tropic01Session`] notices this and rejects further commands, a new session has to be started.
+//! With a separate [`EncSession`](crate::l3::EncSession) this is up to the caller.
 
 use embedded_hal_async::{
     delay::DelayNs,
@@ -21,7 +22,7 @@ use maybe_async::must_be_async as dual;
 mod driver;
 
 pub use crate::transport::{SpiBusTransport, SpiDeviceTransport};
-pub use driver::{transport::TropicTransport, tropic::Tropic01};
+pub use driver::{session::Tropic01Session, transport::TropicTransport, tropic::Tropic01};
 
 #[cfg(test)]
 #[path = "asynch_tests.rs"]

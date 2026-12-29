@@ -9,6 +9,7 @@ use rand_core_compat::Rng09;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroize;
 
 use crate::{common::PairingKeySlot, l3::TAG_LEN};
 
@@ -23,6 +24,8 @@ pub enum Error {
     HkdfInvalidLength(hkdf::InvalidLength),
     AesAead(aes_gcm::aead::Error),
     NonceOverflow,
+    /// An earlier command was interrupted, a new session has to be started
+    Invalid,
     #[cfg(test)]
     BadDecTag,
 }
@@ -31,6 +34,7 @@ impl PartialEq for Error {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::NonceOverflow, Self::NonceOverflow) => true,
+            (Self::Invalid, Self::Invalid) => true,
             (Self::HkdfInvalidLength(_), Self::HkdfInvalidLength(_)) => true,
             (Self::AesAead(_), Self::AesAead(_)) => true,
             #[cfg(test)]
@@ -47,6 +51,7 @@ impl core::fmt::Display for Error {
             Self::HkdfInvalidLength(err) => write!(f, "hkdf invalid length: {}", err),
             Self::AesAead(err) => write!(f, "aes aead error: {}", err),
             Self::NonceOverflow => write!(f, "nonce overflow"),
+            Self::Invalid => write!(f, "session is invalid, start a new one"),
             #[cfg(test)]
             Self::BadDecTag => write!(f, "bad decryption tag"),
         }
@@ -244,6 +249,14 @@ impl EncSession {
     }
 }
 
+impl Drop for EncSession {
+    fn drop(&mut self) {
+        self.k_auth.zeroize();
+        self.k_cmd.zeroize();
+        self.k_res.zeroize();
+    }
+}
+
 impl Session for EncSession {
     fn encrypt_request(&mut self, data: &mut [u8]) -> Result<[u8; TAG_LEN], Error> {
         self.encrypt_request(data)
@@ -277,6 +290,9 @@ pub(crate) mod mock {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_with_chip;
 
 #[cfg(test)]
 mod tests {

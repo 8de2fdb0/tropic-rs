@@ -23,7 +23,7 @@ pub mod cert_store {
     pub use crate::l2::cert_store::{CERT_BUFFER_LEN, CertStore, Error as CertStoreError};
 }
 
-pub use tropic::{Error, Tropic01};
+pub use tropic::{Error, Tropic01, Tropic01Session};
 
 pub mod external {
     pub mod x25519_dalek {

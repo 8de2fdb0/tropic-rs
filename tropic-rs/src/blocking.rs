@@ -9,4 +9,4 @@ use maybe_async::must_be_sync as dual;
 #[path = "driver/mod.rs"]
 mod driver;
 
-pub(crate) use driver::{l2, l3, transport, tropic};
+pub(crate) use driver::{l2, l3, session, transport, tropic};
