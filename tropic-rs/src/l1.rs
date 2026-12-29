@@ -1,4 +1,3 @@
-use embedded_hal::spi::Error as _;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -73,13 +72,20 @@ pub struct Response<const N: usize> {
     pub crc: [u8; 2],
 }
 
-pub(crate) fn receive<
-    SPI: embedded_hal::spi::SpiDevice,
-    D: embedded_hal::delay::DelayNs,
-    const N: usize,
->(
-    spi_device: &mut SPI,
-    delay: &mut D,
+/// Bus access needed by [`receive`], implemented by every SPI backed transport.
+pub(crate) trait SpiTransaction {
+    /// Runs all `operations` within a single CS-asserted window.
+    fn transaction(
+        &mut self,
+        operations: &mut [embedded_hal::spi::Operation<'_, u8>],
+    ) -> Result<(), crate::transport::Error>;
+
+    /// Waits between two attempts, while CS is released.
+    fn delay_ms(&mut self, ms: u32);
+}
+
+pub(crate) fn receive<S: SpiTransaction, const N: usize>(
+    spi: &mut S,
 ) -> Result<Response<N>, crate::transport::Error> {
     let mut retry = READ_MAX_TRIES;
 
@@ -107,9 +113,7 @@ pub(crate) fn receive<
             embedded_hal::spi::Operation::TransferInPlace(&mut crc),
         ];
 
-        spi_device
-            .transaction(&mut operations)
-            .map_err(|e| crate::transport::Error::Spi(e.kind()))?;
+        spi.transaction(&mut operations)?;
 
         let chip_status: ChipStatus = chip_status[0].into();
 
@@ -120,7 +124,7 @@ pub(crate) fn receive<
         if chip_status.ready {
             // len of 0xff means that the chip has no response to send.
             if len[0] == 0xff {
-                delay.delay_ms(READ_RETRY_DELAY as u32);
+                spi.delay_ms(READ_RETRY_DELAY as u32);
                 continue;
             }
 
@@ -150,12 +154,12 @@ pub(crate) fn receive<
         } else {
             match chip_status.chip_mode() {
                 ChipMode::Startup => {
-                    delay.delay_ms(READ_RETRY_DELAY as u32);
+                    spi.delay_ms(READ_RETRY_DELAY as u32);
                 }
                 ChipMode::Application => {
                     // TODO: impl LT_USE_INT_PIN
                     // and wait for interupt pin using LT_L1_TIMEOUT_MS_MAX as timout
-                    delay.delay_ms(READ_RETRY_DELAY as u32);
+                    spi.delay_ms(READ_RETRY_DELAY as u32);
                 }
             }
         }

@@ -12,7 +12,7 @@ production environment.
 
 ## License
 
-All crates licensed under either of
+All crates are licensed under either of
 
 - [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0)
 - [MIT license](http://opensource.org/licenses/MIT)
